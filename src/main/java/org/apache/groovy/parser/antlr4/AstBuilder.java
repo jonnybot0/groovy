@@ -136,18 +136,31 @@ import org.objectweb.asm.Opcodes;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.lang.annotation.Annotation;
+import java.lang.module.FindException;
+import java.lang.module.ModuleDescriptor;
+import java.lang.module.ModuleFinder;
+import java.lang.module.ModuleReference;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -337,6 +350,11 @@ public class AstBuilder extends GroovyParserBaseVisitor<Object> {
     public ImportNode visitImportDeclaration(final ImportDeclarationContext ctx) {
         List<AnnotationNode> annotations = this.visitAnnotationsOpt(ctx.annotationsOpt());
 
+        if (asBoolean(ctx.MODULE())) {
+            String moduleName = this.visitQualifiedName(ctx.qualifiedName());
+            return expandModuleImport(moduleName, annotations, ctx);
+        }
+
         boolean hasStatic = asBoolean(ctx.STATIC());
         boolean hasStar   = asBoolean(ctx.MUL());
         boolean hasAlias  = asBoolean(ctx.alias);
@@ -385,6 +403,97 @@ public class AstBuilder extends GroovyParserBaseVisitor<Object> {
         }
 
         return configureAST(importNode, ctx);
+    }
+
+    /**
+     * Expands {@code import module java.base} into star imports for all
+     * packages exported (unqualified) by the named module.
+     * Packages already covered by Groovy's default imports or existing
+     * star imports are skipped to avoid redundant resolution work.
+     * <p>
+     * Modules are located from system modules (JDK) first, then from
+     * modular JARs on the compilation classpath. Automatic modules
+     * (JARs with an {@code Automatic-Module-Name} manifest entry but no
+     * {@code module-info.class}) are supported — all packages in the JAR
+     * are imported since automatic modules have no explicit exports.
+     * <p>
+     * Known differences from Java's module import behavior:
+     * <ul>
+     * <li>Ambiguous class names from multiple module imports silently resolve
+     *     to the last match, consistent with Groovy's existing star import
+     *     semantics. Java reports a compile-time error for such ambiguities.</li>
+     * <li>Explicit single-type imports take priority over module-expanded
+     *     star imports (same as Java).</li>
+     * </ul>
+     */
+    private ImportNode expandModuleImport(final String moduleName, final List<AnnotationNode> annotations, final ImportDeclarationContext ctx) {
+        ModuleFinder finder = ModuleFinder.compose(
+                ModuleFinder.ofSystem(), classpathModuleFinder());
+        ModuleReference moduleRef = finder.find(moduleName).orElse(null);
+        if (moduleRef == null) {
+            throw createParsingFailedException("Unknown module: " + moduleName, ctx);
+        }
+        ModuleDescriptor descriptor = moduleRef.descriptor();
+        Set<String> skip = new HashSet<>(Arrays.asList(
+                org.codehaus.groovy.control.ResolveVisitor.DEFAULT_IMPORTS));
+        moduleNode.getStarImports().stream().map(ImportNode::getPackageName).forEach(skip::add);
+        ImportNode lastImport = null;
+        // Automatic modules have no exports — use packages() instead
+        Collection<String> packageNames = descriptor.isAutomatic()
+                ? descriptor.packages()
+                : descriptor.exports().stream()
+                    .filter(e -> !e.isQualified())
+                    .map(ModuleDescriptor.Exports::source)
+                    .collect(Collectors.toList());
+        for (String pkg : packageNames) {
+            String packageName = pkg + DOT_STR;
+            if (!skip.contains(packageName)) {
+                moduleNode.addStarImport(packageName, annotations);
+                lastImport = last(moduleNode.getStarImports());
+                skip.add(packageName);
+            }
+        }
+        if (lastImport == null) {
+            // All exported packages were already covered by existing imports
+            lastImport = last(moduleNode.getStarImports());
+        }
+        return configureAST(lastImport, ctx);
+    }
+
+    /**
+     * Builds a {@link java.lang.module.ModuleFinder} that scans the compilation
+     * classpath for modular JARs (those containing {@code module-info.class}).
+     * Collects paths from both the compiler configuration classpath and any
+     * URLClassLoaders in the classloader hierarchy.
+     */
+    private ModuleFinder classpathModuleFinder() {
+        Set<Path> paths = new LinkedHashSet<>();
+        for (String entry : sourceUnit.getConfiguration().getClasspath()) {
+            Path p = Path.of(entry);
+            if (java.nio.file.Files.exists(p)) {
+                paths.add(p);
+            }
+        }
+        ClassLoader cl = sourceUnit.getClassLoader();
+        while (cl != null) {
+            if (cl instanceof URLClassLoader) {
+                for (URL url : ((URLClassLoader) cl).getURLs()) {
+                    try {
+                        Path p = Path.of(url.toURI());
+                        if (java.nio.file.Files.exists(p)) {
+                            paths.add(p);
+                        }
+                    } catch (URISyntaxException ignore) {
+                    }
+                }
+            }
+            cl = cl.getParent();
+        }
+        try {
+            return ModuleFinder.of(paths.toArray(Path[]::new));
+        } catch (java.lang.module.FindException e) {
+            return ModuleFinder.of();
+        }
     }
 
     private static AnnotationNode makeAnnotationNode(final Class<? extends Annotation> type) {

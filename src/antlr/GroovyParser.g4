@@ -119,6 +119,7 @@ packageDeclaration
 
 importDeclaration
     :   annotationsOpt IMPORT STATIC? qualifiedName (DOT MUL | AS alias=identifier)?
+    |   annotationsOpt IMPORT MODULE qualifiedName
     ;
 
 
@@ -1230,6 +1231,7 @@ identifier
     |   CapitalizedIdentifier
     |   AS
     |   IN
+    |   MODULE
     |   PERMITS
     |   RECORD
     |   SEALED
