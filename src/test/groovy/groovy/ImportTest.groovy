@@ -221,6 +221,32 @@ final class ImportTest {
         '''
     }
 
+    // GROOVY-11896: JEP 476 specifies that `import module M` should also import
+    // packages from modules that M requires transitively. For example, java.sql
+    // declares `requires transitive java.xml`, so `import module java.sql` should
+    // make javax.xml.transform.Source (and other java.xml exports) available.
+    @Test
+    void testImportModuleTransitiveDependencies() {
+        // java.sql requires transitive java.xml, java.logging, java.transaction.xa
+        assertScript '''
+            import module java.sql
+
+            // Direct exports of java.sql — these work today
+            assert Connection.name == 'java.sql.Connection'
+
+            // From java.xml (requires transitive): javax.xml.transform
+            // This is the JEP 476 motivating example — SQLXML.getSource() returns
+            // javax.xml.transform.Source, so users of java.sql need java.xml too.
+            assert Source.name == 'javax.xml.transform.Source'
+
+            // From java.logging (requires transitive): java.util.logging
+            assert Logger.name == 'java.util.logging.Logger'
+
+            // From java.transaction.xa (requires transitive): javax.transaction.xa
+            assert XAResource.name == 'javax.transaction.xa.XAResource'
+        '''
+    }
+
     @Test
     void testImportModuleUnknown() {
         shouldFail '''
