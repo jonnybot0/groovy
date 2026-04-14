@@ -407,7 +407,8 @@ public class AstBuilder extends GroovyParserBaseVisitor<Object> {
 
     /**
      * Expands {@code import module java.base} into star imports for all
-     * packages exported (unqualified) by the named module.
+     * packages exported (unqualified) by the named module and, recursively,
+     * by any modules it {@code requires transitive} (per JEP 476).
      * Packages already covered by Groovy's default imports or existing
      * star imports are skipped to avoid redundant resolution work.
      * <p>
@@ -433,18 +434,14 @@ public class AstBuilder extends GroovyParserBaseVisitor<Object> {
         if (moduleRef == null) {
             throw createParsingFailedException("Unknown module: " + moduleName, ctx);
         }
-        ModuleDescriptor descriptor = moduleRef.descriptor();
         Set<String> skip = new HashSet<>(Arrays.asList(
                 org.codehaus.groovy.control.ResolveVisitor.DEFAULT_IMPORTS));
         moduleNode.getStarImports().stream().map(ImportNode::getPackageName).forEach(skip::add);
         ImportNode lastImport = null;
-        // Automatic modules have no exports — use packages() instead
-        Collection<String> packageNames = descriptor.isAutomatic()
-                ? descriptor.packages()
-                : descriptor.exports().stream()
-                    .filter(e -> !e.isQualified())
-                    .map(ModuleDescriptor.Exports::source)
-                    .collect(Collectors.toList());
+        // Collect exported packages from this module and its transitive dependencies
+        Set<String> visited = new HashSet<>();
+        List<String> packageNames = new ArrayList<>();
+        collectModuleExports(moduleRef, finder, packageNames, visited);
         for (String pkg : packageNames) {
             String packageName = pkg + DOT_STR;
             if (!skip.contains(packageName)) {
@@ -458,6 +455,33 @@ public class AstBuilder extends GroovyParserBaseVisitor<Object> {
             lastImport = last(moduleNode.getStarImports());
         }
         return configureAST(lastImport, ctx);
+    }
+
+    /**
+     * Collects the exported package names from the given module and, recursively,
+     * from any modules it {@code requires transitive}. This implements the
+     * transitive readability semantics specified by JEP 476.
+     */
+    private static void collectModuleExports(final ModuleReference moduleRef, final ModuleFinder finder,
+                                             final List<String> packageNames, final Set<String> visited) {
+        ModuleDescriptor descriptor = moduleRef.descriptor();
+        if (!visited.add(descriptor.name())) return;
+        // Automatic modules have no exports — use packages() instead
+        if (descriptor.isAutomatic()) {
+            packageNames.addAll(descriptor.packages());
+        } else {
+            descriptor.exports().stream()
+                    .filter(e -> !e.isQualified())
+                    .map(ModuleDescriptor.Exports::source)
+                    .forEach(packageNames::add);
+        }
+        // Recursively process transitive dependencies (JEP 476)
+        for (ModuleDescriptor.Requires req : descriptor.requires()) {
+            if (req.modifiers().contains(ModuleDescriptor.Requires.Modifier.TRANSITIVE)) {
+                finder.find(req.name()).ifPresent(ref ->
+                        collectModuleExports(ref, finder, packageNames, visited));
+            }
+        }
     }
 
     /**
