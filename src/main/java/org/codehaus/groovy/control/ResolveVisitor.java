@@ -768,6 +768,32 @@ public class ResolveVisitor extends ClassCodeExpressionTransformer {
                     }
                 }
             }
+            // Module imports — lowest precedence per JLS 6.4.1.
+            // Ambiguity between two module-sourced packages is a compile-time
+            // error (JLS 7.5.5 Example 7.5.5-3), unlike regular star imports.
+            ClassNode moduleMatch = null;
+            String moduleMatchPkg = null;
+            for (ImportNode moduleImport : module.getModuleImports()) {
+                for (String pkg : moduleImport.getModulePackages()) {
+                    ClassNode tmp = new ConstructedClassWithPackage(pkg, name);
+                    if (resolve(tmp, false, false, true)) {
+                        ClassNode resolved = tmp.redirect();
+                        if (moduleMatch != null && !moduleMatch.getName().equals(resolved.getName())) {
+                            addError("reference to " + name + " is ambiguous, both "
+                                    + moduleMatch.getName() + " (from " + moduleMatchPkg + ")"
+                                    + " and " + resolved.getName() + " (from " + pkg + ") match",
+                                    type);
+                            return true;
+                        }
+                        moduleMatch = resolved;
+                        moduleMatchPkg = pkg;
+                    }
+                }
+            }
+            if (moduleMatch != null) {
+                type.setRedirect(moduleMatch);
+                return true;
+            }
         }
 
         return false;

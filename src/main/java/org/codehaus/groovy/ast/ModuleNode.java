@@ -70,6 +70,7 @@ public class ModuleNode extends ASTNode {
     private final List<MethodNode> methods = new ArrayList<>();
     private final List<ImportNode> imports = new ArrayList<>();
     private final List<ImportNode> starImports = new ArrayList<>();
+    private final List<ImportNode> moduleImports = new ArrayList<>();
     private final Map<String, ImportNode> staticImports = new LinkedHashMap<>();
     private final Map<String, ImportNode> staticStarImports = new LinkedHashMap<>();
     private CompileUnit unit;
@@ -181,6 +182,24 @@ public class ModuleNode extends ASTNode {
         starImports.add(importNode);
 
         storeLastAddedImportNode(importNode);
+    }
+
+    /**
+     * @return {@code import module M} declarations (JEP 511).
+     *         Separate from {@link #getStarImports()} so resolution can apply
+     *         JLS 6.4.1 shadowing (module-import is a lower tier than on-demand).
+     */
+    public List<ImportNode> getModuleImports() {
+        return moduleImports;
+    }
+
+    public void addModuleImport(final String moduleName, final List<String> packages,
+                                final List<AnnotationNode> annotations) {
+        ImportNode node = new ImportNode(moduleName, packages);
+        node.addAnnotations(annotations);
+        moduleImports.add(node);
+
+        storeLastAddedImportNode(node);
     }
 
     public void addStaticImport(final ClassNode type, final String memberName, final String simpleName) {

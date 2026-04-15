@@ -434,26 +434,17 @@ public class AstBuilder extends GroovyParserBaseVisitor<Object> {
         if (moduleRef == null) {
             throw createParsingFailedException("Unknown module: " + moduleName, ctx);
         }
-        Set<String> skip = new HashSet<>(Arrays.asList(
-                org.codehaus.groovy.control.ResolveVisitor.DEFAULT_IMPORTS));
-        moduleNode.getStarImports().stream().map(ImportNode::getPackageName).forEach(skip::add);
-        ImportNode lastImport = null;
-        // Collect exported packages from this module and its transitive dependencies
+        // Collect exported packages from this module and its transitive dependencies.
+        // Unlike the eager approach, we do NOT expand these into star imports here —
+        // the module import stays first-class in the AST, and ResolveVisitor consults
+        // it as a distinct (lowest-precedence) tier per JLS 6.4.1.
         Set<String> visited = new HashSet<>();
         List<String> packageNames = new ArrayList<>();
         collectModuleExports(moduleRef, finder, packageNames, visited);
-        for (String pkg : packageNames) {
-            String packageName = pkg + DOT_STR;
-            if (!skip.contains(packageName)) {
-                moduleNode.addStarImport(packageName, annotations);
-                lastImport = last(moduleNode.getStarImports());
-                skip.add(packageName);
-            }
-        }
-        if (lastImport == null) {
-            // All exported packages were already covered by existing imports
-            lastImport = last(moduleNode.getStarImports());
-        }
+        List<String> packagesWithDot = new ArrayList<>(packageNames.size());
+        for (String pkg : packageNames) packagesWithDot.add(pkg + DOT_STR);
+        moduleNode.addModuleImport(moduleName, packagesWithDot, annotations);
+        ImportNode lastImport = last(moduleNode.getModuleImports());
         return configureAST(lastImport, ctx);
     }
 

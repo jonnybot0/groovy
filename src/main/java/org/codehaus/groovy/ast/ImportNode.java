@@ -18,6 +18,8 @@
  */
 package org.codehaus.groovy.ast;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -31,6 +33,8 @@ public class ImportNode extends AnnotatedNode {
     private final String packageName;
     private final boolean isStar;
     private final boolean isStatic;
+    private final String moduleName;           // non-null for module imports
+    private final List<String> modulePackages; // exported packages of the module
     private transient int hashCode;
 
     /**
@@ -46,6 +50,8 @@ public class ImportNode extends AnnotatedNode {
         this.isStatic = false;
         this.packageName = null;
         this.fieldName = null;
+        this.moduleName = null;
+        this.modulePackages = null;
     }
 
     /**
@@ -60,6 +66,8 @@ public class ImportNode extends AnnotatedNode {
         this.isStatic = false;
         this.packageName = Objects.requireNonNull(packageName);
         this.fieldName = null;
+        this.moduleName = null;
+        this.modulePackages = null;
     }
 
     /**
@@ -74,6 +82,8 @@ public class ImportNode extends AnnotatedNode {
         this.isStatic = true;
         this.packageName = null;
         this.fieldName = null;
+        this.moduleName = null;
+        this.modulePackages = null;
     }
 
     /**
@@ -90,6 +100,37 @@ public class ImportNode extends AnnotatedNode {
         this.isStatic = true;
         this.packageName = null;
         this.fieldName = Objects.requireNonNull(fieldName);
+        this.moduleName = null;
+        this.modulePackages = null;
+    }
+
+    /**
+     * An {@code import module M} declaration (JEP 476 / 511).
+     *
+     * @param moduleName     the JPMS module name, e.g. {@code "java.sql"}
+     * @param modulePackages exported packages (with trailing dot), resolved at parse time
+     */
+    public ImportNode(final String moduleName, final List<String> modulePackages) {
+        this.type = null;
+        this.alias = null;
+        this.isStar = false;
+        this.isStatic = false;
+        this.packageName = null;
+        this.fieldName = null;
+        this.moduleName = Objects.requireNonNull(moduleName);
+        this.modulePackages = Collections.unmodifiableList(modulePackages);
+    }
+
+    public boolean isModule() {
+        return moduleName != null;
+    }
+
+    public String getModuleName() {
+        return moduleName;
+    }
+
+    public List<String> getModulePackages() {
+        return modulePackages;
     }
 
     /**
@@ -97,6 +138,9 @@ public class ImportNode extends AnnotatedNode {
      */
     @Override
     public String getText() {
+        if (isModule()) {
+            return "import module " + moduleName;
+        }
         String simpleName = getAlias();
         String memberName = getFieldName();
 
