@@ -437,6 +437,7 @@ public class AstBuilder extends GroovyParserBaseVisitor<Object> {
         Set<String> skip = new HashSet<>(Arrays.asList(
                 org.codehaus.groovy.control.ResolveVisitor.DEFAULT_IMPORTS));
         moduleNode.getStarImports().stream().map(ImportNode::getPackageName).forEach(skip::add);
+        moduleNode.getModuleStarImports().stream().map(ImportNode::getPackageName).forEach(skip::add);
         ImportNode lastImport = null;
         // Collect exported packages from this module and its transitive dependencies
         Set<String> visited = new HashSet<>();
@@ -445,14 +446,17 @@ public class AstBuilder extends GroovyParserBaseVisitor<Object> {
         for (String pkg : packageNames) {
             String packageName = pkg + DOT_STR;
             if (!skip.contains(packageName)) {
-                moduleNode.addStarImport(packageName, annotations);
-                lastImport = last(moduleNode.getStarImports());
+                // Separate list so resolution can apply JLS 6.4.1 shadowing:
+                // a user-written `import foo.*` beats a module-expanded `foo.*`.
+                moduleNode.addModuleStarImport(packageName, annotations);
+                lastImport = last(moduleNode.getModuleStarImports());
                 skip.add(packageName);
             }
         }
         if (lastImport == null) {
             // All exported packages were already covered by existing imports
-            lastImport = last(moduleNode.getStarImports());
+            List<ImportNode> existing = moduleNode.getModuleStarImports();
+            lastImport = !existing.isEmpty() ? last(existing) : last(moduleNode.getStarImports());
         }
         return configureAST(lastImport, ctx);
     }
